@@ -1,0 +1,13 @@
+
+{
+  "name": "my-node-app",
+  "version": "1.0.0",
+  "description": "My first Node.js application on AWS Elastic Beanstalk",
+  "main": "app.js",
+  "scripts": {
+    "start": "node app.js"
+  },
+  "engines": {
+    "node": "22.x"
+  }
+}
