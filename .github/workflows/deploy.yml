@@ -1,0 +1,76 @@
+
+name: Deploy Node.js to Elastic Beanstalk
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - '06-elastic-beanstalk/**'
+      - '.github/workflows/deploy.yml'
+
+permissions:
+  id-token: write
+  contents: read
+
+jobs:
+  deploy:
+    name: Build and Deploy
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout source code
+        uses: actions/checkout@v4
+
+      - name: Configure AWS credentials using OIDC
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+
+      - name: Package application
+        run: |
+          cd 06-elastic-beanstalk
+          zip -r ../app.zip .
+
+      - name: Upload application package to S3
+        id: upload
+        run: |
+          BUCKET=$(aws elasticbeanstalk create-storage-location \
+            --query S3Bucket --output text)
+
+          KEY="my-node-app-${GITHUB_RUN_NUMBER}-${GITHUB_SHA::7}.zip"
+
+          aws s3 cp app.zip "s3://${BUCKET}/${KEY}"
+
+          echo "bucket=${BUCKET}" >> "$GITHUB_OUTPUT"
+          echo "key=${KEY}" >> "$GITHUB_OUTPUT"
+
+      - name: Create Elastic Beanstalk application version
+        run: |
+          VERSION="github-${GITHUB_RUN_NUMBER}-${GITHUB_SHA::7}"
+
+          aws elasticbeanstalk create-application-version \
+            --application-name "${{ vars.EB_APPLICATION_NAME }}" \
+            --version-label "$VERSION" \
+            --source-bundle \
+              S3Bucket=${{ steps.upload.outputs.bucket }},S3Key=${{ steps.upload.outputs.key }}
+
+          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
+
+      - name: Deploy to Elastic Beanstalk
+        run: |
+          aws elasticbeanstalk update-environment \
+            --application-name "${{ vars.EB_APPLICATION_NAME }}" \
+            --environment-name "${{ vars.EB_ENVIRONMENT_NAME }}" \
+            --version-label "$VERSION"
+
+      - name: Verify deployment
+        run: |
+          aws elasticbeanstalk wait environment-updated \
+            --environment-name "${{ vars.EB_ENVIRONMENT_NAME }}"
+
+          aws elasticbeanstalk describe-environments \
+            --environment-names "${{ vars.EB_ENVIRONMENT_NAME }}" \
+            --query 'Environments[0].[Status,Health,VersionLabel]' \
+            --output table
